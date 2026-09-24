@@ -33,6 +33,7 @@ LlamaFactory Docs
    :caption: Advanced
 
    advanced/lora-and-quantization/lora
+   advanced/lora-and-quantization/nora
    advanced/lora-and-quantization/quantization
    advanced/ktransformers
    advanced/distributed/fsdp

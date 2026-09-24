@@ -627,6 +627,15 @@ def get_train_args(args: dict[str, Any] | list[str] | None = None) -> _TRAIN_CLS
             logger.info_rank0(f"Resuming training from {training_args.resume_from_checkpoint}.")
             logger.info_rank0("Change `output_dir` or use `overwrite_output_dir` to avoid.")
 
+    if finetuning_args.finetuning_type == "lora" and training_args.resume_from_checkpoint is not None:
+        raw_a_path = os.path.join(training_args.resume_from_checkpoint, "nora_raw_A.safetensors")
+        has_full_nora_state = os.path.isfile(raw_a_path)
+        if has_full_nora_state and finetuning_args.nora_mode != "full":
+            raise ValueError("This checkpoint contains full NoRA state; set `nora_mode: full` to resume it.")
+
+        if finetuning_args.nora_mode == "full" and not has_full_nora_state:
+            raise ValueError(f"Full NoRA checkpoint is missing {raw_a_path}.")
+
     if (
         finetuning_args.stage in ["rm", "ppo"]
         and finetuning_args.finetuning_type == "lora"

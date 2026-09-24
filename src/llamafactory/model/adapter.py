@@ -21,6 +21,7 @@ from transformers.integrations import is_deepspeed_zero3_enabled
 
 from ..extras import logging
 from .model_utils.misc import find_all_linear_modules, find_expanded_modules
+from .model_utils.nora import enable_nora, resume_nora
 from .model_utils.quantization import QuantizationMethod
 from .model_utils.unsloth import get_unsloth_peft_model, load_unsloth_peft_model
 from .model_utils.visual import COMPOSITE_MODELS, get_forbidden_modules, patch_target_modules
@@ -152,6 +153,16 @@ def _setup_lora_tuning(
     is_trainable: bool,
     cast_trainable_params_to_fp32: bool,
 ) -> "PeftModel":
+    if finetuning_args.nora_mode != "none":
+        if model_args.use_unsloth or model_args.use_kt:
+            raise ValueError("NoRA does not support the Unsloth or KTransformers adapter path.")
+
+        if is_deepspeed_zero3_enabled():
+            raise ValueError("NoRA has not been validated with DeepSpeed ZeRO-3.")
+
+        if finetuning_args.nora_mode == "full" and getattr(model, "quantization_method", None) is not None:
+            raise ValueError("Full NoRA does not support quantized LoRA layers.")
+
     if is_trainable:
         if finetuning_args.finetuning_type == "oft":
             logger.info_rank0("Fine-tuning method: OFT")
@@ -216,6 +227,9 @@ def _setup_lora_tuning(
                     model = PeftModel.from_pretrained(
                         model, adapter_to_resume, is_trainable=is_trainable, **init_kwargs
                     )
+
+            if is_trainable:
+                resume_nora(model, adapter_to_resume, finetuning_args.nora_mode)
 
             if model_args.use_kt and not is_trainable:
                 adapter_path = model_args._kt_adapter_artifact_path
@@ -306,6 +320,8 @@ def _setup_lora_tuning(
                     **peft_kwargs,
                 )
             model = get_peft_model(model, peft_config)
+            if finetuning_args.finetuning_type == "lora":
+                enable_nora(model, finetuning_args.nora_mode)
 
     if is_trainable and cast_trainable_params_to_fp32:
         for param in filter(lambda p: p.requires_grad, model.parameters()):

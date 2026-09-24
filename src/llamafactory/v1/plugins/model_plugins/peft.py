@@ -19,6 +19,7 @@ from typing import Literal
 import torch
 from peft import LoraConfig, PeftModel, TaskType, get_peft_model
 
+from ....model.model_utils.nora import enable_nora, resume_nora
 from ...config import InputArgument, get_args
 from ...core.model_engine import ModelEngine
 from ...utils import logging
@@ -47,6 +48,8 @@ class LoraParams:
     """Use RS-LoRA."""
     use_dora: bool = False
     """Use DoRA."""
+    nora_mode: Literal["none", "init", "full"] = "none"
+    """NoRA initialization or continuous normalization."""
     modules_to_save: list[str] | None = None
     """Modules to save."""
     adapter_name_or_path: list[str] | str | None = None
@@ -158,10 +161,21 @@ def load_adapter(model: HFModel, adapter_name_or_path: list[str] | str, is_train
 @PeftPlugin("lora").register()
 def get_lora_model(model: HFModel, peft_config: dict | LoraParams, is_train: bool = False) -> HFModel:
     peft_config = PeftPlugin.parse_params(peft_config, LoraParams)
+    if peft_config.nora_mode not in ("none", "init", "full"):
+        raise ValueError("`nora_mode` must be one of: none, init, full.")
+
+    if peft_config.nora_mode != "none" and peft_config.use_dora:
+        raise ValueError("NoRA cannot be combined with DoRA.")
+
     adapter_name_or_path = peft_config.adapter_name_or_path
 
     if adapter_name_or_path:
-        return load_adapter(model, adapter_name_or_path, is_train)
+        model = load_adapter(model, adapter_name_or_path, is_train)
+        if is_train:
+            adapter_path = adapter_name_or_path[0] if isinstance(adapter_name_or_path, list) else adapter_name_or_path
+            resume_nora(model, adapter_path, peft_config.nora_mode)
+
+        return model
 
     logger.info_rank0("Fine-tuning method: LoRA")
 
@@ -196,6 +210,8 @@ def get_lora_model(model: HFModel, peft_config: dict | LoraParams, is_train: boo
     )
 
     model = get_peft_model(model, lora_config)
+    if is_train:
+        enable_nora(model, peft_config.nora_mode)
 
     if is_train:
         model.print_trainable_parameters()

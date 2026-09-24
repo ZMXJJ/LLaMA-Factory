@@ -104,6 +104,12 @@ class LoraArguments:
         default=False,
         metadata={"help": "Whether or not to use the weight-decomposed lora method (DoRA)."},
     )
+    nora_mode: Literal["none", "init", "full"] = field(
+        default="none",
+        metadata={
+            "help": "NoRA mode: none, one-time column normalization (init), or continuous normalization (full)."
+        },
+    )
     pissa_init: bool = field(
         default=False,
         metadata={"help": "Whether or not to initialize a PiSSA adapter."},
@@ -608,6 +614,11 @@ class FinetuningArguments(
         self.freeze_trainable_modules: list[str] = split_arg(self.freeze_trainable_modules)
         self.freeze_extra_modules: list[str] | None = split_arg(self.freeze_extra_modules)
         self.lora_alpha: int = self.lora_alpha or self.lora_rank * 2
+        if self.nora_mode not in ("none", "init", "full"):
+            raise ValueError("`nora_mode` must be one of: none, init, full.")
+
+        if self.nora_mode != "none" and (self.use_dora or self.pissa_init):
+            raise ValueError("NoRA cannot be combined with DoRA or PiSSA initialization.")
         self.lora_target: list[str] = split_arg(self.lora_target)
         self.oft_target: list[str] = split_arg(self.oft_target)
         self.additional_target: list[str] | None = split_arg(self.additional_target)
@@ -646,6 +657,9 @@ class FinetuningArguments(
             raise ValueError("Cannot use PiSSA for current training stage.")
 
         if self.finetuning_type != "lora":
+            if self.nora_mode != "none":
+                raise ValueError("`nora_mode` is only valid for LoRA training.")
+
             if self.loraplus_lr_ratio is not None:
                 raise ValueError("`loraplus_lr_ratio` is only valid for LoRA training.")
 
